@@ -646,16 +646,11 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	var quick_vbox := VBoxContainer.new()
 	_quick_brush_bar.add_child(quick_vbox)
 
-	var quick_scroll := ScrollContainer.new()
-	quick_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	quick_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	quick_scroll.custom_minimum_size.y = 60.0 * _editor_scale
-	quick_vbox.add_child(quick_scroll)
-
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", roundi(8 * _editor_scale))
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", roundi(8 * _editor_scale))
+	row.add_theme_constant_override("v_separation", roundi(6 * _editor_scale))
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	quick_scroll.add_child(row)
+	quick_vbox.add_child(row)
 
 	var parent_btn := Button.new()
 	_quick_parent_button = parent_btn
@@ -858,6 +853,9 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	var filters_group := _make_quick_surface_filters_group()
 	row.add_child(filters_group)
 	_quick_context_controls["filters"] = filters_group
+
+	for group_key in ["grid_options", "paint", "area", "quick_transform", "path"]:
+		_flatten_quick_group(row, group_key)
 
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", roundi(8 * _editor_scale))
@@ -1255,8 +1253,35 @@ func _sync_asset_placement_bounds_to_painter() -> void:
 	if editor_plugin and editor_plugin.has_method("set_asset_painter_option"):
 		editor_plugin.set_asset_painter_option("asset_placement_bounds", _asset_placement_bounds.duplicate(true))
 
-func _set_quick_group_visible(group_key: String, is_visible: bool) -> void:
+func _flatten_quick_group(row: Container, group_key: String) -> void:
 	var group: Control = _quick_context_controls.get(group_key) as Control
+	if group == null or group.get_parent() != row:
+		return
+	var index := group.get_index()
+	var members: Array[Control] = []
+	for child in group.get_children():
+		var control := child as Control
+		if control == null:
+			continue
+		group.remove_child(control)
+		row.add_child(control)
+		row.move_child(control, index)
+		index += 1
+		members.append(control)
+	row.remove_child(group)
+	group.queue_free()
+	_quick_context_controls[group_key] = members
+
+
+func _set_quick_group_visible(group_key: String, is_visible: bool) -> void:
+	var entry: Variant = _quick_context_controls.get(group_key)
+	if entry is Array:
+		for member in entry as Array:
+			var control := member as Control
+			if control != null and is_instance_valid(control):
+				control.visible = is_visible
+		return
+	var group: Control = entry as Control
 	if group != null and is_instance_valid(group):
 		group.visible = is_visible
 
@@ -1392,11 +1417,12 @@ func _update_contextual_painter_sections() -> void:
 
 	_set_quick_group_visible("storage", not is_erase)
 	_set_quick_group_visible("surface_source", true)
-	_set_quick_group_visible("grid_options", int(_painter_values.get("surface_mode", 1)) != 0)
+	var grid_options_visible := int(_painter_values.get("surface_mode", 1)) != 0
+	_set_quick_group_visible("grid_options", grid_options_visible)
 	var current_grid_snap_mode := int(_painter_values.get("grid_snap_mode", 0))
-	_set_quick_group_visible("grid_fixed_snap", current_grid_snap_mode == 0)
-	_set_quick_group_visible("grid_asset_bounds", current_grid_snap_mode == 1)
-	_set_quick_group_visible("grid_custom_snap", current_grid_snap_mode == 2)
+	_set_quick_group_visible("grid_fixed_snap", grid_options_visible and current_grid_snap_mode == 0)
+	_set_quick_group_visible("grid_asset_bounds", grid_options_visible and current_grid_snap_mode == 1)
+	_set_quick_group_visible("grid_custom_snap", grid_options_visible and current_grid_snap_mode == 2)
 	_set_quick_group_visible("radius", is_paint or is_erase or is_reapply)
 	_set_quick_group_visible("paint", is_paint)
 	_set_quick_group_visible("area", is_area)
