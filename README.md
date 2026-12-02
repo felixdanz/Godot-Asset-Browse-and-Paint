@@ -1,3 +1,6 @@
+# Fork
+- asset browser respects editor scaling
+
 # Asset Browser
 ### A Fast, Professional Asset Painting & Placement Tool for Godot 4
 
