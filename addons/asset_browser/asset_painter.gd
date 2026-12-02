@@ -8,6 +8,7 @@ const PainterSampling = preload("res://addons/asset_browser/painter_sampling.gd"
 const PainterSpatialHash = preload("res://addons/asset_browser/painter_spatial_hash.gd")
 const PainterPreview = preload("res://addons/asset_browser/painter_preview.gd")
 const PainterMultiMesh = preload("res://addons/asset_browser/painter_multimesh.gd")
+const PainterGhost = preload("res://addons/asset_browser/painter_ghost.gd")
 
 signal active_changed(active: bool)
 
@@ -58,10 +59,19 @@ var grid_custom_snap: Vector3 = Vector3.ONE
 var grid_rotation_snap_enabled: bool = false
 var grid_rotation_snap_degrees: float = 90.0
 var grid_override_occupied: bool = false
+var grid_live_preview: bool = true
 var _placing_on_grid: bool = false
 var _active_grid_cell: Vector3i = Vector3i.ZERO
 var _active_grid_step: Vector3 = Vector3.ONE
 var _active_grid_layer: String = ""
+var _ghost := PainterGhost.new()
+var _ghost_rng := RandomNumberGenerator.new()
+# Pre-rolled asset + variation shown by the grid ghost; consumed when a placement lands in _ghost_cell.
+var _ghost_pick: Dictionary = {}
+var _ghost_cell: Vector3i = Vector3i.ZERO
+var _ghost_layer: String = ""
+var _ghost_active: bool = false
+var _forced_variation: Dictionary = {}
 var _asset_bounds_cache: Dictionary = {}
 var asset_placement_bounds: Dictionary = {}
 var random_seed: int = 0 # 0 = nondeterministic
@@ -149,8 +159,12 @@ func setup(p: EditorPlugin, browser_panel: Control, _toolbar_host: Node) -> void
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rng.randomize()
+	_ghost_rng.randomize()
 	set_process(true)
 	_connect_existing_surface_paths.call_deferred()
+
+func _exit_tree() -> void:
+	_ghost.clear()
 
 func set_active(value: bool) -> void:
 	active = value
@@ -160,6 +174,8 @@ func set_active(value: bool) -> void:
 	_visible_mesh_cache_elapsed = VISIBLE_MESH_CACHE_REFRESH_SECONDS
 	if value:
 		_refresh_painted_nodes()
+	else:
+		_hide_grid_ghost()
 	_spacing_hash_dirty = true
 	_update_status()
 	queue_redraw()
@@ -244,8 +260,10 @@ func set_option(option_name: String, value: Variant) -> void:
 			random_seed = maxi(0, int(value))
 			if random_seed == 0:
 				_rng.randomize()
+				_ghost_rng.randomize()
 			else:
 				_rng.seed = random_seed
+				_ghost_rng.seed = random_seed + 1000003
 			_stroke_sequence = 0
 		"surface_mode": surface_mode = clampi(int(value), 0, 2)
 		"grid_plane": grid_plane = clampi(int(value), 0, 2)
@@ -258,6 +276,7 @@ func set_option(option_name: String, value: Variant) -> void:
 		"grid_rotation_snap_enabled": grid_rotation_snap_enabled = bool(value)
 		"grid_rotation_snap_degrees": grid_rotation_snap_degrees = clampf(float(value), 1.0, 180.0)
 		"grid_override_occupied": grid_override_occupied = bool(value)
+		"grid_live_preview": grid_live_preview = bool(value)
 		"asset_placement_bounds":
 			asset_placement_bounds = (value as Dictionary).duplicate(true) if value is Dictionary else {}
 			_asset_bounds_cache.clear()
@@ -267,6 +286,7 @@ func set_option(option_name: String, value: Variant) -> void:
 			else:
 				collision_layer_mask = clampi(int(value), 1, 0xFFFFFFFF)
 	_raycast_dirty = true
+	_ghost_pick.clear()
 	_update_preview_state()
 	queue_redraw()
 
@@ -320,6 +340,10 @@ func _draw_area_selection() -> void:
 	PainterPreview.draw_area_selection(self, active, _area_dragging, area_tool_mode, _area_start, _area_current, _lasso_points)
 
 func _update_preview_state() -> void:
+	_update_brush_preview_state()
+	_update_grid_ghost()
+
+func _update_brush_preview_state() -> void:
 	_preview_points.clear()
 	if _last_hit.is_empty():
 		_surface_valid = false
@@ -337,6 +361,108 @@ func _update_preview_state() -> void:
 	var normal: Vector3 = (_last_hit["normal"] as Vector3).normalized()
 	_preview_points = PainterPreview.build_preview_points(center_position, normal, brush_radius, count_per_click, distribution_mode, cluster_count, cluster_strength, brush_falloff, surface_offset, random_seed)
 	_update_status()
+
+func _update_grid_ghost() -> void:
+	if not _grid_ghost_allowed(_last_hit):
+		_hide_grid_ghost()
+		return
+	var entries := _current_weighted_entries()
+	if entries.is_empty():
+		_hide_grid_ghost()
+		return
+	var snapped := _apply_grid_snap_for_asset(_last_hit, "")
+	var cell: Vector3i = snapped["grid_cell"] as Vector3i
+	var step: Vector3 = snapped["grid_step"] as Vector3
+	var layer := _grid_layer_key(step)
+	if not grid_override_occupied and _grid_cell_is_occupied(cell, layer):
+		_hide_grid_ghost()
+		return
+	if not _ghost_pick_matches_entries(entries):
+		_roll_ghost_pick(entries)
+	var path := str(_ghost_pick.get("path", ""))
+	if path.is_empty():
+		_hide_grid_ghost()
+		return
+	var world := _viewport_camera.get_world_3d() if _viewport_camera != null and is_instance_valid(_viewport_camera) else null
+	if world == null:
+		_hide_grid_ghost()
+		return
+	var basis := _variation_basis(_grid_plane_normal(), _ghost_pick)
+	var origin := _grid_corrected_root_position(path, _grid_cell_center(cell, step), basis)
+	_ghost.show_asset(path, _scene_cache, world.scenario, Transform3D(basis, origin))
+	_ghost_cell = cell
+	_ghost_layer = layer
+	_ghost_active = true
+
+func _hide_grid_ghost() -> void:
+	_ghost_active = false
+	_ghost.hide()
+
+func _grid_ghost_allowed(hit: Dictionary) -> bool:
+	return (
+		grid_live_preview
+		and active
+		and area_tool_mode == 0
+		and not erase_mode
+		and not reapply_mode
+		and not hit.is_empty()
+		and bool(hit.get("grid_surface", false))
+		and _passes_placement_filters(hit)
+	)
+
+func _ghost_pick_matches_entries(entries: Array[Dictionary]) -> bool:
+	if _ghost_pick.is_empty():
+		return false
+	var path := str(_ghost_pick.get("path", ""))
+	for entry in entries:
+		if str(entry.get("path", "")) == path:
+			return true
+	return false
+
+func _roll_ghost_pick(entries: Array[Dictionary]) -> void:
+	var entry := PainterSampling.choose_weighted_entry(entries, _ghost_rng)
+	_ghost_pick = _roll_variation(_ghost_rng, true)
+	_ghost_pick["path"] = str(entry.get("path", ""))
+
+# Returns the pre-rolled ghost pick when a grid placement lands in the cell the ghost is showing.
+func _claim_ghost_pick(hit: Dictionary) -> Dictionary:
+	if not _ghost_active or _ghost_pick.is_empty() or not bool(hit.get("grid_surface", false)):
+		return {}
+	var cell: Vector3i = hit.get("grid_cell", Vector3i(2147483647, 2147483647, 2147483647)) as Vector3i
+	var step: Vector3 = hit.get("grid_step", _grid_cell_size()) as Vector3
+	if cell != _ghost_cell or _grid_layer_key(step) != _ghost_layer:
+		return {}
+	var pick := _ghost_pick
+	_ghost_pick = {}
+	_raycast_dirty = true
+	return pick
+
+func _roll_variation(rng: RandomNumberGenerator, on_grid: bool) -> Dictionary:
+	var rotation := Vector3.ZERO
+	if random_rotation_enabled and random_rotation_x_enabled and random_rotation_x > 0.0:
+		rotation.x = PainterSampling.random_rotation_angle(random_rotation_x, on_grid, grid_rotation_snap_enabled, grid_rotation_snap_degrees, rng)
+	if random_rotation_enabled and random_rotation_y_enabled and random_rotation_y > 0.0:
+		rotation.y = PainterSampling.random_rotation_angle(random_rotation_y, on_grid, grid_rotation_snap_enabled, grid_rotation_snap_degrees, rng)
+	if random_rotation_enabled and random_rotation_z_enabled and random_rotation_z > 0.0:
+		rotation.z = PainterSampling.random_rotation_angle(random_rotation_z, on_grid, grid_rotation_snap_enabled, grid_rotation_snap_degrees, rng)
+	var random_scale: float = 1.0
+	if random_scale_enabled:
+		random_scale = rng.randf_range(minf(random_scale_min, random_scale_max), maxf(random_scale_min, random_scale_max))
+	return {"rotation": rotation, "scale": random_scale}
+
+func _next_placement_variation() -> Dictionary:
+	if not _forced_variation.is_empty():
+		return _forced_variation
+	return _roll_variation(_rng, _placing_on_grid)
+
+# Surface-aligned basis with local X, Y, Z rotations applied in order, then uniform scale.
+func _variation_basis(normal: Vector3, variation: Dictionary) -> Basis:
+	var rotation: Vector3 = variation.get("rotation", Vector3.ZERO) as Vector3
+	var basis := _basis_from_normal(_alignment_up(normal))
+	basis = basis * Basis(Vector3.RIGHT, deg_to_rad(rotation.x))
+	basis = basis * Basis(Vector3.UP, deg_to_rad(rotation.y))
+	basis = basis * Basis(Vector3.BACK, deg_to_rad(rotation.z))
+	return basis * Basis.from_scale(Vector3.ONE * float(variation.get("scale", 1.0)))
 
 func _get_filter_rejection_reason(hit: Dictionary) -> String:
 	if hit.is_empty():
@@ -1024,18 +1150,23 @@ func _paint_at(mouse_pos: Vector2, camera: Camera3D, temporary_erase: bool, prec
 			panel.set_painter_status(_status_text)
 		return
 	var amount: int = 1 if precise else count_per_click
+	# With the grid ghost showing, a single placement goes exactly where the ghost is.
+	var place_at_cursor: bool = precise or (amount == 1 and _ghost_active and _grid_ghost_allowed(hit))
 	var event_samples: Array[Vector3] = []
 	for i in amount:
 		var entry: Dictionary = _choose_weighted_entry(entries)
 		if entry.is_empty():
 			continue
-		var sample: Dictionary = hit if precise else _sample_surface_distributed(hit, camera, i, amount, event_samples)
+		var sample: Dictionary = hit if place_at_cursor else _sample_surface_distributed(hit, camera, i, amount, event_samples)
 		if sample.is_empty() or not _passes_placement_filters(sample):
 			continue
 		var path: String = str(entry.get("path", ""))
 		if path.is_empty():
 			continue
 		sample = _apply_grid_snap_for_asset(sample, path)
+		var ghost_pick := _claim_ghost_pick(sample)
+		if not ghost_pick.is_empty():
+			path = str(ghost_pick["path"])
 		var sample_normal: Vector3 = sample["normal"] as Vector3
 		var placement_position: Vector3 = sample["position"] as Vector3
 		if bool(sample.get("grid_surface", false)):
@@ -1054,10 +1185,12 @@ func _paint_at(mouse_pos: Vector2, camera: Camera3D, temporary_erase: bool, prec
 			continue
 		event_samples.append(placement_position)
 		_stroke_sample_positions.append(placement_position)
+		_forced_variation = ghost_pick
 		if placement_mode == 1:
 			_place_multimesh(path, placement_position, sample_normal)
 		else:
 			_place_scene(path, placement_position, sample_normal)
+		_forced_variation = {}
 		if bool(sample.get("grid_surface", false)):
 			_end_grid_placement()
 
@@ -1139,18 +1272,7 @@ func _place_scene(path: String, position: Vector3, normal: Vector3) -> void:
 	instance.owner = EditorInterface.get_edited_scene_root()
 	var instance_3d: Node3D = instance as Node3D
 	instance_3d.global_position = position
-	var up: Vector3 = _alignment_up(normal)
-	instance_3d.global_basis = _basis_from_normal(up)
-	if random_rotation_enabled and random_rotation_x_enabled and random_rotation_x > 0.0:
-		instance_3d.rotate_object_local(Vector3.RIGHT, deg_to_rad(_random_rotation_angle(random_rotation_x)))
-	if random_rotation_enabled and random_rotation_y_enabled and random_rotation_y > 0.0:
-		instance_3d.rotate_object_local(Vector3.UP, deg_to_rad(_random_rotation_angle(random_rotation_y)))
-	if random_rotation_enabled and random_rotation_z_enabled and random_rotation_z > 0.0:
-		instance_3d.rotate_object_local(Vector3.BACK, deg_to_rad(_random_rotation_angle(random_rotation_z)))
-	var random_scale: float = 1.0
-	if random_scale_enabled:
-		random_scale = _rng.randf_range(minf(random_scale_min, random_scale_max), maxf(random_scale_min, random_scale_max))
-	instance_3d.scale *= Vector3.ONE * random_scale
+	instance_3d.global_basis = _variation_basis(normal, _next_placement_variation())
 	if _placing_on_grid:
 		instance_3d.global_position = _grid_corrected_root_position(path, _grid_cell_center(_active_grid_cell, _active_grid_step), instance_3d.global_basis)
 		instance.set_meta("asset_painter_grid_cell", _active_grid_cell)
@@ -1173,17 +1295,7 @@ func _place_multimesh(path: String, position: Vector3, normal: Vector3) -> void:
 	var mm_node: MultiMeshInstance3D = _get_or_create_multimesh_node(path, asset_data, position)
 	if mm_node == null or mm_node.multimesh == null:
 		return
-	var root_global := Transform3D(_basis_from_normal(_alignment_up(normal)), position)
-	if random_rotation_enabled and random_rotation_x_enabled and random_rotation_x > 0.0:
-		root_global.basis = root_global.basis.rotated(root_global.basis.x.normalized(), deg_to_rad(_random_rotation_angle(random_rotation_x)))
-	if random_rotation_enabled and random_rotation_y_enabled and random_rotation_y > 0.0:
-		root_global.basis = root_global.basis.rotated(root_global.basis.y.normalized(), deg_to_rad(_random_rotation_angle(random_rotation_y)))
-	if random_rotation_enabled and random_rotation_z_enabled and random_rotation_z > 0.0:
-		root_global.basis = root_global.basis.rotated(root_global.basis.z.normalized(), deg_to_rad(_random_rotation_angle(random_rotation_z)))
-	var random_scale: float = 1.0
-	if random_scale_enabled:
-		random_scale = _rng.randf_range(minf(random_scale_min, random_scale_max), maxf(random_scale_min, random_scale_max))
-	root_global.basis = root_global.basis.scaled(Vector3.ONE * random_scale)
+	var root_global := Transform3D(_variation_basis(normal, _next_placement_variation()), position)
 	if _placing_on_grid:
 		root_global.origin = _grid_corrected_root_position(path, _grid_cell_center(_active_grid_cell, _active_grid_step), root_global.basis)
 	var mesh_relative: Transform3D = asset_data["mesh_relative"] as Transform3D

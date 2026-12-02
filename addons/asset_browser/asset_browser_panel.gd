@@ -94,6 +94,7 @@ var _painter_values: Dictionary = {
 	"grid_rotation_snap_enabled": false,
 	"grid_rotation_snap_degrees": 90.0,
 	"grid_override_occupied": false,
+	"grid_live_preview": true,
 	"paint_only_selected": false,
 	"ignore_painted_assets": true,
 	"random_seed": 0,
@@ -794,6 +795,13 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	override_occupied_check.toggled.connect(func(v: bool): _set_painter_option("grid_override_occupied", v))
 	_paint_option_controls["grid_override_occupied"] = override_occupied_check
 	grid_options_group.add_child(override_occupied_check)
+	var live_preview_check := CheckBox.new()
+	live_preview_check.text = "Live Preview"
+	live_preview_check.button_pressed = bool(_painter_values.get("grid_live_preview", true))
+	live_preview_check.tooltip_text = "Show a translucent preview of the next asset in the hovered grid cell. A single placement lands exactly where the preview is, with the previewed variant, rotation and scale."
+	live_preview_check.toggled.connect(func(v: bool): _set_painter_option("grid_live_preview", v))
+	_paint_option_controls["grid_live_preview"] = live_preview_check
+	grid_options_group.add_child(live_preview_check)
 
 	var radius_group := _make_quick_spin_group("Radius", 0.1, 100.0, 2.0, 0.1, "brush_radius", 82.0)
 	row.add_child(radius_group)
