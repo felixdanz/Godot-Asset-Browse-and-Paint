@@ -1,5 +1,5 @@
 @tool
-extends Control
+extends VBoxContainer
 
 const ThumbnailGenerator = preload("res://addons/asset_browser/thumbnail_generator.gd")
 const BrowserStorage = preload("res://addons/asset_browser/browser_storage.gd")
@@ -7,6 +7,7 @@ const BrowserLibraryData = preload("res://addons/asset_browser/browser_library_d
 const AssetGridView = preload("res://addons/asset_browser/asset_grid_view.gd")
 
 var editor_plugin: EditorPlugin
+var _editor_scale := 1.0
 
 const CACHE_DIR          := "user://asset_browser_cache/"
 const SETTINGS_PATH      := "user://asset_browser_settings.cfg"
@@ -33,6 +34,7 @@ var _subfolder_list: ItemList
 var _remove_folder_btn: Button
 var _scroll: ScrollContainer
 var _empty_state: Label
+var _thumbnail_size_controls: HBoxContainer
 var _size_slider: HSlider
 var _view_btn: Button
 var _paint_btn: Button
@@ -154,7 +156,8 @@ var _rebuilding_variants := false
 
 
 func _ready() -> void:
-	custom_minimum_size.y = 200
+	_editor_scale = EditorInterface.get_editor_scale()
+	custom_minimum_size.y = 200.0 * _editor_scale
 	_load_browser_settings()
 	_thumb_gen = ThumbnailGenerator.new()
 	add_child(_thumb_gen)
@@ -170,16 +173,16 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	var root_vbox := VBoxContainer.new()
-	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(root_vbox)
 
 	# Compact browser toolbar. Painter controls live in the right inspector pane.
-	var topbar := HBoxContainer.new()
+	var topbar := HFlowContainer.new()
 	root_vbox.add_child(topbar)
 
 	var title := Label.new()
 	title.text = "Asset Browser"
-	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_font_size_override("font_size", roundi(15 * _editor_scale))
 	title.add_theme_color_override("font_color", _editor_accent_color())
 	title.tooltip_text = "Browse, organize, drag, and paint reusable scene assets"
 	topbar.add_child(title)
@@ -189,9 +192,8 @@ func _build_ui() -> void:
 
 	_folder_label = Label.new()
 	_folder_label.text = _asset_folder
-	_folder_label.clip_text = true
-	_folder_label.custom_minimum_size.x = 110.0
-	_folder_label.tooltip_text = "Current folder being scanned for .tscn assets"
+	_folder_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_folder_label.custom_minimum_size.x = 110.0 * _editor_scale
 	topbar.add_child(_folder_label)
 
 	var refresh_btn := Button.new()
@@ -222,23 +224,27 @@ func _build_ui() -> void:
 	_thumbnail_mode.item_selected.connect(_on_thumbnail_mode_selected)
 	topbar.add_child(_thumbnail_mode)
 
+	_thumbnail_size_controls = HBoxContainer.new()
+	topbar.add_child(_thumbnail_size_controls)
+
 	var slider_label := Label.new()
 	slider_label.text = "Size"
 	slider_label.tooltip_text = "Thumbnail size"
-	topbar.add_child(slider_label)
+	_thumbnail_size_controls.add_child(slider_label)
 
 	_size_slider = HSlider.new()
 	_size_slider.min_value = TILE_SIZE_MIN
 	_size_slider.max_value = TILE_SIZE_MAX
 	_size_slider.value = _tile_size
-	_size_slider.custom_minimum_size.x = 80
+	_size_slider.custom_minimum_size.x = 80 * _editor_scale
+	_size_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_size_slider.tooltip_text = "Change the thumbnail size in grid view"
 	_size_slider.value_changed.connect(_on_tile_size_changed)
-	topbar.add_child(_size_slider)
+	_thumbnail_size_controls.add_child(_size_slider)
 
 	_search = LineEdit.new()
 	_search.placeholder_text = "Search assets, tags, or paths…"
-	_search.custom_minimum_size.x = 220
+	_search.custom_minimum_size.x = 220 * _editor_scale
 	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search.clear_button_enabled = true
 	_search.tooltip_text = "Search asset names, full paths, and tags. Press Ctrl+F to focus search."
@@ -247,6 +253,7 @@ func _build_ui() -> void:
 
 	# Three-pane workspace: folders | assets | context-sensitive tools.
 	var workspace := HSplitContainer.new()
+	workspace.custom_minimum_size.y = 120.0 * _editor_scale
 	workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_vbox.add_child(workspace)
@@ -254,28 +261,28 @@ func _build_ui() -> void:
 	var library_split := HSplitContainer.new()
 	library_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	library_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	library_split.split_offset = 140
+	library_split.split_offset = roundi(140 * _editor_scale)
 	workspace.add_child(library_split)
 
 	# Keep the complete library sidebar inside its own vertical scroll area.
 	# Paint mode reduces the workspace height, and without this container the
 	# collection controls can spill over Godot's bottom dock tabs.
 	var sidebar_scroll := ScrollContainer.new()
-	sidebar_scroll.custom_minimum_size.x = 150.0
+	sidebar_scroll.custom_minimum_size.x = 150.0 * _editor_scale
 	sidebar_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sidebar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	library_split.add_child(sidebar_scroll)
 
 	var sidebar_vbox := VBoxContainer.new()
-	sidebar_vbox.custom_minimum_size.x = 140.0
+	sidebar_vbox.custom_minimum_size.x = 140.0 * _editor_scale
 	sidebar_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sidebar_scroll.add_child(sidebar_vbox)
 
 	sidebar_vbox.add_child(_make_sidebar_section_header("Library"))
 
 	_library_list = ItemList.new()
-	_library_list.custom_minimum_size.y = 92.0
+	_library_list.custom_minimum_size.y = 92.0 * _editor_scale
 	_library_list.tooltip_text = "Show all assets, favorites, or recently used assets"
 	_library_list.add_item("All Assets")
 	_library_list.set_item_metadata(0, "all")
@@ -290,7 +297,7 @@ func _build_ui() -> void:
 	sidebar_vbox.add_child(_make_sidebar_section_header("Folders"))
 
 	_subfolder_list = ItemList.new()
-	_subfolder_list.custom_minimum_size.y = 120.0
+	_subfolder_list.custom_minimum_size.y = 120.0 * _editor_scale
 	# The whole sidebar scrolls, so this list should not try to consume all
 	# remaining height and push the collection buttons outside the dock.
 	_subfolder_list.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -299,14 +306,14 @@ func _build_ui() -> void:
 	sidebar_vbox.add_child(_subfolder_list)
 
 	var folder_buttons := HBoxContainer.new()
-	folder_buttons.add_theme_constant_override("separation", 4)
+	folder_buttons.add_theme_constant_override("separation", roundi(4 * _editor_scale))
 	folder_buttons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sidebar_vbox.add_child(folder_buttons)
 
 	var folder_btn := Button.new()
 	folder_btn.text = "+"
 	folder_btn.tooltip_text = "Add folder"
-	folder_btn.custom_minimum_size.x = 32.0
+	folder_btn.custom_minimum_size.x = 32.0 * _editor_scale
 	folder_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	folder_btn.pressed.connect(_pick_folder)
 	folder_buttons.add_child(folder_btn)
@@ -314,7 +321,7 @@ func _build_ui() -> void:
 	_remove_folder_btn = Button.new()
 	_remove_folder_btn.text = "−"
 	_remove_folder_btn.tooltip_text = "Remove the selected folder from this library"
-	_remove_folder_btn.custom_minimum_size.x = 32.0
+	_remove_folder_btn.custom_minimum_size.x = 32.0 * _editor_scale
 	_remove_folder_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_remove_folder_btn.disabled = true
 	_remove_folder_btn.pressed.connect(_remove_selected_folder)
@@ -323,13 +330,13 @@ func _build_ui() -> void:
 	sidebar_vbox.add_child(_make_sidebar_section_header("Collections"))
 
 	_collection_list = ItemList.new()
-	_collection_list.custom_minimum_size.y = 80.0
+	_collection_list.custom_minimum_size.y = 80.0 * _editor_scale
 	_collection_list.tooltip_text = "Show assets in a custom collection"
 	_collection_list.item_selected.connect(_on_collection_selected)
 	sidebar_vbox.add_child(_collection_list)
 
 	var collection_buttons := HBoxContainer.new()
-	collection_buttons.add_theme_constant_override("separation", 4)
+	collection_buttons.add_theme_constant_override("separation", roundi(4 * _editor_scale))
 	collection_buttons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sidebar_vbox.add_child(collection_buttons)
 	_add_compact_action_button(collection_buttons, "+", "Create collection", _create_collection)
@@ -343,12 +350,11 @@ func _build_ui() -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	library_split.add_child(_scroll)
 	_build_grid_container()
 
 	var status_bar := HBoxContainer.new()
-	status_bar.add_theme_constant_override("separation", 10)
+	status_bar.add_theme_constant_override("separation", roundi(10 * _editor_scale))
 	root_vbox.add_child(status_bar)
 	var status_spacer := Control.new()
 	status_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -366,7 +372,7 @@ func _build_paint_settings(root_vbox: VBoxContainer, workspace: HSplitContainer)
 
 	_paint_settings = PanelContainer.new()
 	_paint_settings.visible = false
-	_paint_settings.custom_minimum_size.x = 280.0
+	_paint_settings.custom_minimum_size.x = 280.0 * _editor_scale
 	_paint_settings.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_paint_settings.tooltip_text = "Context-sensitive Asset Painter tools"
 	workspace.add_child(_paint_settings)
@@ -423,7 +429,7 @@ func _build_paint_settings(root_vbox: VBoxContainer, workspace: HSplitContainer)
 	var distribution_help := Label.new()
 	distribution_help.text = "Blue Noise reduces clumps. Falloff thins the outer brush. Cluster settings apply to Clustered mode."
 	distribution_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	distribution_help.add_theme_font_size_override("font_size", 11)
+	distribution_help.add_theme_font_size_override("font_size", roundi(11 * _editor_scale))
 	distribution.add_child(distribution_help)
 
 	var variants := _create_collapsible_section(tools, "Weighted Variants & Ecosystem", false)
@@ -436,7 +442,7 @@ func _build_paint_settings(root_vbox: VBoxContainer, workspace: HSplitContainer)
 	var seed_help := Label.new()
 	seed_help.text = "0 = new random sequence. Any other value makes scatter repeatable."
 	seed_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	seed_help.add_theme_font_size_override("font_size", 11)
+	seed_help.add_theme_font_size_override("font_size", roundi(11 * _editor_scale))
 	seed_help.modulate = Color(1, 1, 1, 0.65)
 	variants.add_child(seed_help)
 	_variant_summary = Label.new()
@@ -565,7 +571,7 @@ func _build_paint_settings(root_vbox: VBoxContainer, workspace: HSplitContainer)
 	analysis_report.scroll_active = false
 	analysis_report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	analysis_report.selection_enabled = true
-	analysis_report.add_theme_font_size_override("font_size", 11)
+	analysis_report.add_theme_font_size_override("font_size", roundi(11 * _editor_scale))
 	analysis.add_child(analysis_report)
 
 	analyze_asset_button.pressed.connect(func(): _refresh_statistics_analysis(analysis_report, true))
@@ -626,15 +632,12 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	var accent := _editor_accent_color()
 	quick_style.bg_color = Color(accent.r, accent.g, accent.b, 0.055)
 	quick_style.border_color = Color(accent.r, accent.g, accent.b, 0.24)
-	quick_style.set_border_width_all(1)
-	quick_style.corner_radius_top_left = 6
-	quick_style.corner_radius_top_right = 6
-	quick_style.corner_radius_bottom_left = 6
-	quick_style.corner_radius_bottom_right = 6
-	quick_style.content_margin_left = 8.0
-	quick_style.content_margin_right = 8.0
-	quick_style.content_margin_top = 6.0
-	quick_style.content_margin_bottom = 5.0
+	quick_style.set_border_width_all(roundi(_editor_scale))
+	quick_style.set_corner_radius_all(roundi(6 * _editor_scale))
+	quick_style.content_margin_left = 8.0 * _editor_scale
+	quick_style.content_margin_right = 8.0 * _editor_scale
+	quick_style.content_margin_top = 6.0 * _editor_scale
+	quick_style.content_margin_bottom = 5.0 * _editor_scale
 	_quick_brush_bar.add_theme_stylebox_override("panel", quick_style)
 	root_vbox.add_child(_quick_brush_bar)
 	root_vbox.move_child(_quick_brush_bar, 1)
@@ -645,11 +648,11 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	var quick_scroll := ScrollContainer.new()
 	quick_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	quick_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	quick_scroll.custom_minimum_size.y = 60.0
+	quick_scroll.custom_minimum_size.y = 60.0 * _editor_scale
 	quick_vbox.add_child(quick_scroll)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", roundi(8 * _editor_scale))
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_scroll.add_child(row)
 
@@ -657,12 +660,12 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	_quick_parent_button = parent_btn
 	parent_btn.text = "Select Parent"
 	parent_btn.tooltip_text = "First, select a Node3D in the scene tree and click here. Painted assets will be placed beneath it."
-	parent_btn.custom_minimum_size.x = 105.0
+	parent_btn.custom_minimum_size.x = 105.0 * _editor_scale
 	parent_btn.pressed.connect(_use_selected_painter_parent)
 	row.add_child(parent_btn)
 
 	var divider := VSeparator.new()
-	divider.custom_minimum_size.x = 10.0
+	divider.custom_minimum_size.x = 10.0 * _editor_scale
 	divider.tooltip_text = "Parent setup is separate from the quick painting controls"
 	row.add_child(divider)
 
@@ -672,7 +675,7 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	_quick_context_controls["storage"] = storage_group
 	var storage_label := Label.new()
 	storage_label.text = "Storage"
-	storage_label.add_theme_font_size_override("font_size", 12)
+	storage_label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	storage_group.add_child(storage_label)
 	var placement_mode := OptionButton.new()
 	_quick_storage_control = placement_mode
@@ -685,14 +688,14 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 		_refresh_quick_guidance()
 	)
 	_paint_option_controls["placement_mode"] = placement_mode
-	placement_mode.custom_minimum_size.x = 150.0
+	placement_mode.custom_minimum_size.x = 150.0 * _editor_scale
 	storage_group.add_child(placement_mode)
 
 	var tool_group := VBoxContainer.new()
 	row.add_child(tool_group)
 	var tool_label := Label.new()
 	tool_label.text = "Tool"
-	tool_label.add_theme_font_size_override("font_size", 12)
+	tool_label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	tool_group.add_child(tool_label)
 	var tool := OptionButton.new()
 	_quick_tool_control = tool
@@ -713,7 +716,7 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	_paint_option_controls["erase_mode"] = tool
 	_paint_option_controls["reapply_mode"] = tool
 	_paint_option_controls["area_tool_mode"] = tool
-	tool.custom_minimum_size.x = 150.0
+	tool.custom_minimum_size.x = 150.0 * _editor_scale
 	tool_group.add_child(tool)
 
 	var surface_source_group := VBoxContainer.new()
@@ -721,14 +724,14 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	_quick_context_controls["surface_source"] = surface_source_group
 	var surface_source_label := Label.new()
 	surface_source_label.text = "Paint On"
-	surface_source_label.add_theme_font_size_override("font_size", 12)
+	surface_source_label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	surface_source_group.add_child(surface_source_label)
 	var surface_mode_control := OptionButton.new()
 	surface_mode_control.add_item("Geometry")
 	surface_mode_control.add_item("Geometry + Grid")
 	surface_mode_control.add_item("Grid Only")
 	surface_mode_control.select(int(_painter_values.get("surface_mode", 1)))
-	surface_mode_control.custom_minimum_size.x = 142.0
+	surface_mode_control.custom_minimum_size.x = 142.0 * _editor_scale
 	surface_mode_control.tooltip_text = "Choose whether the brush paints on scene geometry, falls back to a construction grid, or uses only the grid"
 	surface_mode_control.item_selected.connect(func(i: int):
 		_set_painter_option("surface_mode", i)
@@ -849,24 +852,23 @@ func _build_quick_brush_bar(root_vbox: VBoxContainer) -> void:
 	_quick_context_controls["filters"] = filters_group
 
 	var footer := HBoxContainer.new()
-	footer.add_theme_constant_override("separation", 8)
+	footer.add_theme_constant_override("separation", roundi(8 * _editor_scale))
 	footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_vbox.add_child(footer)
 
 	_quick_ready_label = Label.new()
 	_quick_ready_label.text = "⚠ Select a parent and assets"
-	_quick_ready_label.add_theme_font_size_override("font_size", 12)
+	_quick_ready_label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	_quick_ready_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	footer.add_child(_quick_ready_label)
-
-	var footer_spacer := Control.new()
-	footer_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(footer_spacer)
 
 	var shortcuts := Label.new()
 	shortcuts.text = "⌨  [ ] Radius   Shift+[ ] Density   Ctrl+[ ] Count   Alt+[ ] Spacing   Shift+Paint Erase   Ctrl+Paint Precise   Esc Exit"
 	shortcuts.tooltip_text = shortcuts.text
-	shortcuts.add_theme_font_size_override("font_size", 14)
+	shortcuts.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	shortcuts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	shortcuts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shortcuts.add_theme_font_size_override("font_size", roundi(14 * _editor_scale))
 	shortcuts.modulate = Color(1.0, 1.0, 1.0, 0.72)
 	footer.add_child(shortcuts)
 	_refresh_quick_guidance.call_deferred()
@@ -876,9 +878,9 @@ func _add_quick_labeled_control(parent: Container, label_text: String, control: 
 	var group := VBoxContainer.new()
 	var label := Label.new()
 	label.text = label_text
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	group.add_child(label)
-	control.custom_minimum_size.x = minimum_width
+	control.custom_minimum_size.x = minimum_width * _editor_scale
 	group.add_child(control)
 	parent.add_child(group)
 
@@ -887,14 +889,14 @@ func _make_quick_spin_group(label_text: String, min_value: float, max_value: flo
 	var group := VBoxContainer.new()
 	var label := Label.new()
 	label.text = label_text
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	group.add_child(label)
 	var spin := SpinBox.new()
 	spin.min_value = min_value
 	spin.max_value = max_value
 	spin.value = value
 	spin.step = step
-	spin.custom_minimum_size.x = minimum_width
+	spin.custom_minimum_size.x = minimum_width * _editor_scale
 	var quick_descriptions := {
 		"brush_radius": "Brush radius in world units. Hotkeys: [ and ]",
 		"count_per_click": "Assets attempted per click. Hotkeys: Ctrl + [ and Ctrl + ]",
@@ -926,7 +928,7 @@ func _make_quick_rotation_group() -> VBoxContainer:
 	var group := VBoxContainer.new()
 	var label := Label.new()
 	label.text = "Rotation"
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	group.add_child(label)
 
 	var row := HBoxContainer.new()
@@ -941,7 +943,7 @@ func _make_quick_rotation_group() -> VBoxContainer:
 
 	var options_button := Button.new()
 	options_button.text = "Axis ▾"
-	options_button.custom_minimum_size.x = 82.0
+	options_button.custom_minimum_size.x = 82.0 * _editor_scale
 	options_button.tooltip_text = "Choose randomized rotation axes and angle ranges"
 	# Opening Axis automatically enables rotation, reducing an unnecessary click.
 	row.add_child(options_button)
@@ -949,11 +951,11 @@ func _make_quick_rotation_group() -> VBoxContainer:
 	var popup := PopupPanel.new()
 	_quick_brush_bar.add_child(popup)
 	var margin := MarginContainer.new()
-	margin.custom_minimum_size = Vector2(285.0, 150.0)
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_bottom", 8)
+	margin.custom_minimum_size = Vector2(285.0, 150.0) * _editor_scale
+	margin.add_theme_constant_override("margin_left", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_top", roundi(8 * _editor_scale))
+	margin.add_theme_constant_override("margin_right", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_bottom", roundi(8 * _editor_scale))
 	popup.add_child(margin)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -966,8 +968,8 @@ func _make_quick_rotation_group() -> VBoxContainer:
 		if not enabled.button_pressed:
 			enabled.button_pressed = true
 			_set_painter_option("random_rotation_enabled", true)
-		var screen_pos := options_button.get_screen_position() + Vector2(0.0, options_button.size.y + 2.0)
-		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(285, 150)))
+		var screen_pos := options_button.get_screen_position() + Vector2(0.0, options_button.size.y + 2.0 * _editor_scale)
+		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(margin.custom_minimum_size.round())))
 	)
 	return group
 
@@ -976,7 +978,7 @@ func _make_quick_scale_group() -> VBoxContainer:
 	var group := VBoxContainer.new()
 	var label := Label.new()
 	label.text = "Scale"
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	group.add_child(label)
 
 	var row := HBoxContainer.new()
@@ -991,7 +993,7 @@ func _make_quick_scale_group() -> VBoxContainer:
 
 	var options_button := Button.new()
 	options_button.text = "Range ▾"
-	options_button.custom_minimum_size.x = 88.0
+	options_button.custom_minimum_size.x = 88.0 * _editor_scale
 	options_button.tooltip_text = "Set the minimum and maximum randomized scale"
 	# Opening Range automatically enables scale, reducing an unnecessary click.
 	row.add_child(options_button)
@@ -999,11 +1001,11 @@ func _make_quick_scale_group() -> VBoxContainer:
 	var popup := PopupPanel.new()
 	_quick_brush_bar.add_child(popup)
 	var margin := MarginContainer.new()
-	margin.custom_minimum_size = Vector2(245.0, 110.0)
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_bottom", 8)
+	margin.custom_minimum_size = Vector2(245.0, 110.0) * _editor_scale
+	margin.add_theme_constant_override("margin_left", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_top", roundi(8 * _editor_scale))
+	margin.add_theme_constant_override("margin_right", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_bottom", roundi(8 * _editor_scale))
 	popup.add_child(margin)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -1015,8 +1017,8 @@ func _make_quick_scale_group() -> VBoxContainer:
 		if not enabled.button_pressed:
 			enabled.button_pressed = true
 			_set_painter_option("random_scale_enabled", true)
-		var screen_pos := options_button.get_screen_position() + Vector2(0.0, options_button.size.y + 2.0)
-		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(245, 110)))
+		var screen_pos := options_button.get_screen_position() + Vector2(0.0, options_button.size.y + 2.0 * _editor_scale)
+		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(margin.custom_minimum_size.round())))
 	)
 	return group
 
@@ -1025,23 +1027,23 @@ func _make_quick_surface_filters_group() -> VBoxContainer:
 	var group := VBoxContainer.new()
 	var label := Label.new()
 	label.text = "Surface"
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	group.add_child(label)
 
 	var button := Button.new()
 	button.text = "Filters ▾"
-	button.custom_minimum_size.x = 96.0
+	button.custom_minimum_size.x = 96.0 * _editor_scale
 	button.tooltip_text = "Set slope, height, and collision-layer filters for placement surfaces"
 	group.add_child(button)
 
 	var popup := PopupPanel.new()
 	_quick_brush_bar.add_child(popup)
 	var margin := MarginContainer.new()
-	margin.custom_minimum_size = Vector2(310.0, 220.0)
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_bottom", 8)
+	margin.custom_minimum_size = Vector2(310.0, 220.0) * _editor_scale
+	margin.add_theme_constant_override("margin_left", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_top", roundi(8 * _editor_scale))
+	margin.add_theme_constant_override("margin_right", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_bottom", roundi(8 * _editor_scale))
 	popup.add_child(margin)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -1053,8 +1055,8 @@ func _make_quick_surface_filters_group() -> VBoxContainer:
 	_add_paint_spin(grid, "Max Height", -100000.0, 100000.0, 100000.0, 0.5, "maximum_height")
 	_add_paint_spin(grid, "Layer Mask", 1.0, 4294967295.0, 4294967295.0, 1.0, "collision_layer_mask")
 	button.pressed.connect(func():
-		var screen_pos := button.get_screen_position() + Vector2(0.0, button.size.y + 2.0)
-		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(310, 220)))
+		var screen_pos := button.get_screen_position() + Vector2(0.0, button.size.y + 2.0 * _editor_scale)
+		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(margin.custom_minimum_size.round())))
 	)
 	return group
 
@@ -1064,22 +1066,22 @@ func _make_asset_placement_bounds_group() -> VBoxContainer:
 	var group := VBoxContainer.new()
 	var label := Label.new()
 	label.text = "Placement Bounds"
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", roundi(12 * _editor_scale))
 	group.add_child(label)
 	var button := Button.new()
 	button.text = "Bounds ▾"
-	button.custom_minimum_size.x = 92.0
+	button.custom_minimum_size.x = 92.0 * _editor_scale
 	button.tooltip_text = "Override the modular placement size for the selected asset. This can differ from its visual mesh bounds."
 	group.add_child(button)
 
 	var popup := PopupPanel.new()
 	_quick_brush_bar.add_child(popup)
 	var margin := MarginContainer.new()
-	margin.custom_minimum_size = Vector2(320.0, 205.0)
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_bottom", 8)
+	margin.custom_minimum_size = Vector2(320.0, 205.0) * _editor_scale
+	margin.add_theme_constant_override("margin_left", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_top", roundi(8 * _editor_scale))
+	margin.add_theme_constant_override("margin_right", roundi(10 * _editor_scale))
+	margin.add_theme_constant_override("margin_bottom", roundi(8 * _editor_scale))
 	popup.add_child(margin)
 	var content := VBoxContainer.new()
 	margin.add_child(content)
@@ -1104,7 +1106,7 @@ func _make_asset_placement_bounds_group() -> VBoxContainer:
 		spin.min_value = 0.001
 		spin.max_value = 1000.0
 		spin.step = 0.001
-		spin.custom_minimum_size.x = 170.0
+		spin.custom_minimum_size.x = 170.0 * _editor_scale
 		spin.suffix = " m"
 		grid.add_child(spin)
 		spins[axis_name] = spin
@@ -1191,8 +1193,8 @@ func _make_asset_placement_bounds_group() -> VBoxContainer:
 	)
 	button.pressed.connect(func():
 		refresh_popup.call()
-		var screen_pos := button.get_screen_position() + Vector2(0.0, button.size.y + 2.0)
-		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(320, 205)))
+		var screen_pos := button.get_screen_position() + Vector2(0.0, button.size.y + 2.0 * _editor_scale)
+		popup.popup(Rect2i(Vector2i(screen_pos), Vector2i(margin.custom_minimum_size.round())))
 	)
 	return group
 
@@ -1258,7 +1260,7 @@ func _create_collapsible_section(parent: VBoxContainer, title_text: String, expa
 	var header := Button.new()
 	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	header.flat = false
-	header.custom_minimum_size.y = 30.0
+	header.custom_minimum_size.y = 30.0 * _editor_scale
 	var display_title := _section_icon(title_text) + "  " + title_text
 	header.text = ("▼ " if expanded else "▶ ") + display_title
 	header.tooltip_text = "Show or hide %s controls" % title_text
@@ -1267,14 +1269,11 @@ func _create_collapsible_section(parent: VBoxContainer, title_text: String, expa
 	header.add_theme_color_override("font_hover_color", accent.lightened(0.32))
 	var normal_style := StyleBoxFlat.new()
 	normal_style.bg_color = Color(accent.r, accent.g, accent.b, 0.11)
-	normal_style.corner_radius_top_left = 4
-	normal_style.corner_radius_top_right = 4
-	normal_style.corner_radius_bottom_left = 4
-	normal_style.corner_radius_bottom_right = 4
-	normal_style.content_margin_left = 8.0
-	normal_style.content_margin_right = 8.0
-	normal_style.content_margin_top = 4.0
-	normal_style.content_margin_bottom = 4.0
+	normal_style.set_corner_radius_all(roundi(4 * _editor_scale))
+	normal_style.content_margin_left = 8.0 * _editor_scale
+	normal_style.content_margin_right = 8.0 * _editor_scale
+	normal_style.content_margin_top = 4.0 * _editor_scale
+	normal_style.content_margin_bottom = 4.0 * _editor_scale
 	var hover_style := normal_style.duplicate() as StyleBoxFlat
 	hover_style.bg_color = Color(accent.r, accent.g, accent.b, 0.2)
 	header.add_theme_stylebox_override("normal", normal_style)
@@ -1329,20 +1328,17 @@ func _make_sidebar_section_header(title_text: String) -> PanelContainer:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(accent.r, accent.g, accent.b, 0.12)
 	style.border_color = Color(accent.r, accent.g, accent.b, 0.28)
-	style.border_width_bottom = 1
-	style.corner_radius_top_left = 3
-	style.corner_radius_top_right = 3
-	style.corner_radius_bottom_left = 3
-	style.corner_radius_bottom_right = 3
-	style.content_margin_left = 7.0
-	style.content_margin_right = 7.0
-	style.content_margin_top = 4.0
-	style.content_margin_bottom = 4.0
+	style.border_width_bottom = roundi(_editor_scale)
+	style.set_corner_radius_all(roundi(3 * _editor_scale))
+	style.content_margin_left = 7.0 * _editor_scale
+	style.content_margin_right = 7.0 * _editor_scale
+	style.content_margin_top = 4.0 * _editor_scale
+	style.content_margin_bottom = 4.0 * _editor_scale
 	header.add_theme_stylebox_override("panel", style)
 
 	var label := Label.new()
 	label.text = title_text
-	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_font_size_override("font_size", roundi(14 * _editor_scale))
 	label.add_theme_color_override("font_color", get_theme_color("font_color", "Label"))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(label)
@@ -1436,7 +1432,7 @@ func _add_compact_action_button(parent: Container, symbol: String, tooltip: Stri
 	var button := Button.new()
 	button.text = symbol
 	button.tooltip_text = tooltip
-	button.custom_minimum_size.x = 28.0
+	button.custom_minimum_size.x = 28.0 * _editor_scale
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.pressed.connect(callable)
 	parent.add_child(button)
@@ -1446,7 +1442,7 @@ func _make_build_button(text: String, tooltip: String) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.tooltip_text = tooltip
-	button.custom_minimum_size = Vector2(0, 34)
+	button.custom_minimum_size = Vector2(0, 34) * _editor_scale
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return button
 
@@ -1617,15 +1613,12 @@ func _make_toolbar_style(color: Color, alpha: float = 0.9) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(color.r, color.g, color.b, alpha)
 	style.border_color = color.lightened(0.18)
-	style.set_border_width_all(1)
-	style.corner_radius_top_left = 5
-	style.corner_radius_top_right = 5
-	style.corner_radius_bottom_left = 5
-	style.corner_radius_bottom_right = 5
-	style.content_margin_left = 8.0
-	style.content_margin_right = 8.0
-	style.content_margin_top = 4.0
-	style.content_margin_bottom = 4.0
+	style.set_border_width_all(roundi(_editor_scale))
+	style.set_corner_radius_all(roundi(5 * _editor_scale))
+	style.content_margin_left = 8.0 * _editor_scale
+	style.content_margin_right = 8.0 * _editor_scale
+	style.content_margin_top = 4.0 * _editor_scale
+	style.content_margin_bottom = 4.0 * _editor_scale
 	return style
 
 func _apply_colored_control(control: Control, color: Color, strong: bool = false) -> void:
@@ -1792,6 +1785,7 @@ func _update_folder_summary_label() -> void:
 		_folder_label.text = _asset_folders[0]
 	else:
 		_folder_label.text = "%d folders" % _asset_folders.size()
+	_folder_label.tooltip_text = _folder_label.text
 
 
 func _update_folder_actions() -> void:
@@ -1974,7 +1968,7 @@ func _rebuild_variant_editor() -> void:
 		weight.max_value = 10000.0
 		weight.step = 0.1
 		weight.value = float(setting["weight"])
-		weight.custom_minimum_size.x = 78.0
+		weight.custom_minimum_size.x = 78.0 * _editor_scale
 		weight.tooltip_text = "Relative probability. A weight of 2 is twice as likely as a weight of 1."
 		top.add_child(weight)
 		var category := LineEdit.new()
@@ -1995,7 +1989,7 @@ func _rebuild_variant_editor() -> void:
 		asset_spacing.step = 0.05
 		asset_spacing.value = float(setting.get("minimum_spacing", 0.0))
 		asset_spacing.tooltip_text = "Minimum spacing for this asset. 0 uses the global brush spacing."
-		asset_spacing.custom_minimum_size.x = 90.0
+		asset_spacing.custom_minimum_size.x = 90.0 * _editor_scale
 		spacing_row.add_child(asset_spacing)
 		enabled.toggled.connect(_on_variant_enabled_changed.bind(path))
 		weight.value_changed.connect(_on_variant_weight_changed.bind(path))
@@ -2111,7 +2105,7 @@ func _filter_cards(_query: String) -> void:
 func _toggle_view() -> void:
 	_is_grid_view = not _is_grid_view
 	_view_btn.text = "⊞" if _is_grid_view else "☰"
-	_size_slider.visible = _is_grid_view
+	_thumbnail_size_controls.visible = _is_grid_view
 	# Rebuild all cards in the new style
 	_save_browser_settings()
 	_scan_folder()
@@ -2121,14 +2115,10 @@ func _on_tile_size_changed(value: float) -> void:
 	_tile_size = value
 	_sync_thumbnail_mode()
 	_save_browser_settings()
-	for card in _cards:
-		if not is_instance_valid(card):
-			continue
-		if _is_grid_view:
-			card.custom_minimum_size = Vector2(_tile_size + 12.0, _tile_size + 38.0)
-			var thumb := _card_thumbnail(card)
-			if thumb:
-				thumb.custom_minimum_size = Vector2(_tile_size, _tile_size)
+	if _is_grid_view:
+		for card in _cards:
+			if is_instance_valid(card):
+				AssetGridView.resize_grid_card(card, _tile_size)
 
 
 # ---------------------------------------------------------------------------
@@ -2228,7 +2218,7 @@ func _begin_drag(card: Control) -> void:
 	if thumb_src and thumb_src.texture:
 		var pv_tex := TextureRect.new()
 		pv_tex.texture = thumb_src.texture
-		pv_tex.custom_minimum_size = Vector2(80, 80)
+		pv_tex.custom_minimum_size = Vector2(80, 80) * _editor_scale
 		pv_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		pv_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		preview.add_child(pv_tex)
@@ -2732,8 +2722,8 @@ func _apply_loaded_browser_ui() -> void:
 		_size_slider.set_value_no_signal(_tile_size)
 	if _view_btn:
 		_view_btn.text = "⊞" if _is_grid_view else "☰"
-	if _size_slider:
-		_size_slider.visible = _is_grid_view
+	if _thumbnail_size_controls:
+		_thumbnail_size_controls.visible = _is_grid_view
 	_sync_thumbnail_mode()
 	_update_folder_actions()
 	var config := ConfigFile.new()

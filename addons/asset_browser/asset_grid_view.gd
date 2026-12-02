@@ -14,40 +14,40 @@ static func build_container(is_grid_view: bool, scroll: ScrollContainer) -> Dict
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(grid)
 
+	var editor_scale := EditorInterface.get_editor_scale()
 	var empty_state := Label.new()
 	empty_state.text = "Your asset library is empty\n\nAdd a folder containing reusable .tscn scenes to get started."
 	empty_state.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	empty_state.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	empty_state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	empty_state.modulate = Color(1.0, 1.0, 1.0, 0.52)
-	empty_state.add_theme_font_size_override("font_size", 16)
-	empty_state.custom_minimum_size = Vector2(420.0, 160.0)
+	empty_state.add_theme_font_size_override("font_size", roundi(16 * editor_scale))
+	empty_state.custom_minimum_size.y = 160.0 * editor_scale
+	empty_state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	empty_state.visible = false
 	grid.add_child(empty_state)
 	return {"grid": grid, "empty_state": empty_state}
 
 static func card_style(selected: bool, hovered: bool, accent: Color, base: Color) -> StyleBoxFlat:
+	var editor_scale := EditorInterface.get_editor_scale()
 	var style := StyleBoxFlat.new()
 	if selected:
 		style.bg_color = Color(accent.r, accent.g, accent.b, 0.22)
 		style.border_color = Color(accent.r, accent.g, accent.b, 0.95)
-		style.set_border_width_all(2)
+		style.set_border_width_all(roundi(2 * editor_scale))
 	elif hovered:
 		style.bg_color = Color(1.0, 1.0, 1.0, 0.055)
 		style.border_color = Color(1.0, 1.0, 1.0, 0.18)
-		style.set_border_width_all(1)
+		style.set_border_width_all(roundi(editor_scale))
 	else:
 		style.bg_color = Color(base.r, base.g, base.b, 0.34)
 		style.border_color = Color(1.0, 1.0, 1.0, 0.08)
-		style.set_border_width_all(1)
-	style.corner_radius_top_left = 6
-	style.corner_radius_top_right = 6
-	style.corner_radius_bottom_left = 6
-	style.corner_radius_bottom_right = 6
-	style.content_margin_left = 6.0
-	style.content_margin_right = 6.0
-	style.content_margin_top = 6.0
-	style.content_margin_bottom = 5.0
+		style.set_border_width_all(roundi(editor_scale))
+	style.set_corner_radius_all(roundi(6 * editor_scale))
+	style.content_margin_left = 6.0 * editor_scale
+	style.content_margin_right = 6.0 * editor_scale
+	style.content_margin_top = 6.0 * editor_scale
+	style.content_margin_bottom = 5.0 * editor_scale
 	return style
 
 static func update_card_visual(card: Control, hovered: bool, accent: Color, base: Color) -> void:
@@ -70,6 +70,11 @@ static func set_card_thumbnail(card: Control, texture: Texture2D) -> void:
 	var thumbnail := card_thumbnail(card)
 	if thumbnail != null:
 		thumbnail.texture = texture
+
+static func resize_grid_card(card: Control, tile_size: float) -> void:
+	var editor_scale := EditorInterface.get_editor_scale()
+	card.custom_minimum_size = Vector2(tile_size + 12.0, tile_size + 38.0) * editor_scale
+	card_thumbnail(card).custom_minimum_size = Vector2(tile_size, tile_size) * editor_scale
 
 static func make_card(
 		scene_path: String,
@@ -115,22 +120,21 @@ static func _connect_card(card: Control, entered: Callable, exited: Callable, gu
 
 static func _make_grid_card(scene_path: String, subfolder: String, tile_size: float, is_favorite: bool, tooltip: String, accent: Color, base: Color, favorite_callback: Callable, entered: Callable, exited: Callable, gui_input: Callable) -> Control:
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(tile_size + 12.0, tile_size + 38.0)
 	_apply_card_meta(card, scene_path, subfolder, tooltip)
 	update_card_visual(card, false, accent, base)
 
 	var content := VBoxContainer.new()
-	content.add_theme_constant_override("separation", 4)
+	content.add_theme_constant_override("separation", roundi(4 * EditorInterface.get_editor_scale()))
 	card.add_child(content)
 
 	var thumb := TextureRect.new()
-	thumb.custom_minimum_size = Vector2(tile_size, tile_size)
 	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	thumb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(thumb)
 	card.set_meta("thumbnail_node", thumb)
+	resize_grid_card(card, tile_size)
 
 	var name_row := HBoxContainer.new()
 	name_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -140,7 +144,7 @@ static func _make_grid_card(scene_path: String, subfolder: String, tile_size: fl
 	var label := Label.new()
 	label.text = scene_path.get_file().get_basename()
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	name_row.add_child(label)
@@ -153,17 +157,18 @@ static func _make_grid_card(scene_path: String, subfolder: String, tile_size: fl
 	return card
 
 static func _make_list_card(scene_path: String, subfolder: String, source_folder: String, is_favorite: bool, tooltip: String, accent: Color, base: Color, favorite_callback: Callable, entered: Callable, exited: Callable, gui_input: Callable) -> Control:
+	var editor_scale := EditorInterface.get_editor_scale()
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(0.0, 50.0)
+	card.custom_minimum_size.y = 50.0 * editor_scale
 	_apply_card_meta(card, scene_path, subfolder, tooltip)
 	update_card_visual(card, false, accent, base)
 
 	var content := HBoxContainer.new()
-	content.add_theme_constant_override("separation", 8)
+	content.add_theme_constant_override("separation", roundi(8 * editor_scale))
 	card.add_child(content)
 
 	var thumb := TextureRect.new()
-	thumb.custom_minimum_size = Vector2(38.0, 38.0)
+	thumb.custom_minimum_size = Vector2(38.0, 38.0) * editor_scale
 	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -173,6 +178,7 @@ static func _make_list_card(scene_path: String, subfolder: String, source_folder
 	var label := Label.new()
 	label.text = scene_path.get_file().get_basename()
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(label)
@@ -186,8 +192,8 @@ static func _make_list_card(scene_path: String, subfolder: String, source_folder
 	path_label.text = scene_path.get_base_dir().trim_prefix(source_folder)
 	path_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	path_label.modulate = Color(1, 1, 1, 0.45)
-	path_label.clip_text = true
-	path_label.custom_minimum_size.x = 120.0
+	path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	path_label.custom_minimum_size.x = 120.0 * editor_scale
 	path_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(path_label)
 
